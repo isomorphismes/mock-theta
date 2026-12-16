@@ -3,7 +3,7 @@ name: Idris type model
 on:
   push:
     branches:
-      - main
+      - mock-theta
   pull_request:
   workflow_dispatch:
 
