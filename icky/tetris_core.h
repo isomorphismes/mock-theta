@@ -13,7 +13,9 @@ struct mock_theta_game {
     int active_pointer;
     int drag_start_y;
     int preview_offset_y;
-    int reset_armed;
+    int button_armed;
+    int can_release;
+    int merged_view;
 };
 
 struct mock_theta_layout {
@@ -68,6 +70,11 @@ void mock_theta_blog_coefficients(
     int added_count,
     int *coefficients,
     int coefficient_count
+);
+
+void mock_theta_render_game(
+    unsigned int *pixels, int width, int height, int stride,
+    const struct mock_theta_game *game
 );
 
 void mock_theta_render_rgba(

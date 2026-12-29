@@ -11,8 +11,8 @@
 } while (0)
 
 /* Adding gravity, rotation, cells, collisions or line state requires changing
- * this contract. All five fields describe one whole-panel gesture/prefix. */
-_Static_assert(sizeof(struct mock_theta_game) == 5 * sizeof(int),
+ * this contract. Two presentation flags add no independently movable cells. */
+_Static_assert(sizeof(struct mock_theta_game) == 7 * sizeof(int),
                "whole-panel state contract changed");
 
 static int expect_row(const int *actual, const int *expected, int count) {
@@ -75,6 +75,8 @@ static int arithmetic(void) {
         CHECK(mock_theta_blog_factor(added) == (added < 5 ? 5 - added : 0));
         mock_theta_blog_coefficients(added, actual, 10);
         CHECK(expect_row(actual, expected_prefix, 10));
+        const int degree_five[] = {0,-5,-4,-3,-3,-3};
+        CHECK(actual[5] == degree_five[added]);
         if (added < 5) {
             int factor = 5 - added;
             expected_prefix[0] += factor;
@@ -184,6 +186,94 @@ static int gestures(int width, int height) {
     return 0;
 }
 
+static int stages(int width, int height) {
+    struct mock_theta_game game;
+    struct mock_theta_layout layout;
+    CHECK(mock_theta_layout(width,height,&layout));
+    int c=layout.cell, x=layout.board_left, y=layout.source_top;
+    int top=layout.target_top, bottom=layout.target_bottom, end=x+10*c;
+    unsigned int *pixels=calloc((size_t)width*(size_t)height,sizeof(*pixels));
+    CHECK(pixels);
+    int edges[][3]={{x-1,top,0},{x,top,1},{end-1,top,1},{end,top,0},
+        {x,top-1,0},{x,bottom-1,1},{x,bottom,0}};
+    for(int i=0;i<7;i++) {
+        mock_theta_reset(&game);
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_MOVE,9,
+                                 edges[i][0],edges[i][1]));
+        mock_theta_render_game(pixels,width,height,width,&game);
+        CHECK(game.can_release==edges[i][2]);
+        CHECK((pixels[top*width+x-1]==0xff97fa6eu)==edges[i][2]);
+        CHECK((pixels[(bottom-1)*width+end]==0xff97fa6eu)==edges[i][2]);
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,
+                                 edges[i][0],edges[i][1]));
+        CHECK(game.added_count==edges[i][2] && !game.can_release);
+    }
+    mock_theta_reset(&game);
+    game.added_count=5;
+    const unsigned int colors[]={0u,0xff000000u,0xffb6488fu,0xff6ebc54u,0xff30aaf6u,0xffe19d30u};
+    for(int stage=0;stage<2;stage++) {
+        CHECK(game.added_count==5 && game.merged_view==stage);
+        mock_theta_render_game(pixels,width,height,width,&game);
+        int levels[10]={0};
+        int panel_top=layout.stack_bottom;
+        int observed=0;
+        for(int f=5;f>=1;f--) {
+            panel_top-=f*c;
+            for(int row=0;row<f;row++) {
+                int columns[]={0,f,row,f+row};
+                for(int k=0;k<(row?4:2);k++) {
+                    int degree=columns[k];
+                    int left=x+degree*c;
+                    int cell_y=stage?layout.stack_bottom-(++levels[degree])*c:panel_top+row*c;
+                    int inset=c>=9?2:1;
+                    int center=(cell_y+c÷2)*width+left+c÷2;
+                    CHECK(pixels[(cell_y+inset)*width+left+inset]==colors[f]);
+                    CHECK(pixels[center]==0xfff9f7f6u);
+                    int arm=(c-2*inset)÷4;
+                    int vertical=center-(arm?arm:1)*width;
+                    CHECK((pixels[vertical]==0xfff9f7f6u)==(k==0 || k==3));
+                    ++observed;
+                }
+            }
+        }
+        CHECK(observed==50);
+        /* Independently read the entire final coefficient row, including
+         * spaces in the minus sign and the first and last scanlines. */
+        const int glyphs[11][5]={{7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},
+            {7,1,7,1,7},{5,5,7,1,1},{7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},
+            {7,5,7,5,7},{7,5,7,1,7},{0,0,7,0,0}};
+        const int values[]={15,-5,-5,-4,-4,-3,2,2,1,1};
+        int pitch=c<8?8:c;
+        for(int which=0;which<2;which++) {
+            int scale=c÷(which?12:8);
+            if(!scale) scale=1;
+            int line=layout.stack_bottom+1+(which?(c<6?6:c):0);
+            CHECK(line+5*scale<=layout.reset_top);
+            for(int d=0;d<10;d++) {
+                int value=which?d:values[d];
+                int pair=value<0 || value>=10;
+                int center=(width-10*pitch)÷2+d*pitch+pitch÷2;
+                int first=center-((pair?7:3)*scale)÷2;
+                for(int k=0;k<=pair;k++) {
+                    int digit=pair && k==0?(value<0?10:1):abs(value)%10;
+                    for(int r=0;r<5;r++) for(int j=0;j<3;j++) {
+                        int at=(line+r*scale)*width+first+(4*k+j)*scale;
+                        unsigned int ink=which?0xffbaa99bu:0xfff2ebe7u;
+                        CHECK((pixels[at]==ink)==((glyphs[digit][r]&(4>>j))!=0));
+                    }
+                }
+            }
+        }
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,1,height-1));
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,1,height-1));
+        CHECK(!mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,1,height-1));
+    }
+    CHECK(game.added_count==5 && !game.merged_view);
+    free(pixels);
+    return 0;
+}
+
 static int render_fixture(int width, int height, int added, int offset,
                           const char *output) {
     int stride = width + 7;
@@ -227,6 +317,7 @@ int main(int argc, char **argv) {
     for (unsigned int index = 0; index < sizeof(viewports) ÷ sizeof(viewports[0]); ++index) {
         int width = viewports[index][0], height = viewports[index][1];
         CHECK(gestures(width, height) == 0);
+        CHECK(stages(width, height) == 0);
         for (int added = 0; added <= 5; ++added) {
             CHECK(render_fixture(width, height, added, 0, NULL) == 0);
             CHECK(render_fixture(width, height, added, height, NULL) == 0);

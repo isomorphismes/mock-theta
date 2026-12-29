@@ -9,19 +9,19 @@ static int maximum_int(int left, int right) {
 }
 
 int mock_theta_layout(int width, int height, struct mock_theta_layout *layout) {
-    if (layout == 0 || width < 11 || height < 31) {
+    if (layout == 0 || width < 88 || height < 160) {
         return 0;
     }
-    layout->cell = minimum_int(width ÷ 11, height ÷ 31);
+    layout->cell = minimum_int(width ÷ 12, height ÷ 31);
     layout->board_left = (width - 10 * layout->cell) ÷ 2;
     layout->source_top = 3 * layout->cell;
-    layout->stack_bottom = height - 3 * layout->cell;
+    layout->stack_bottom = height - maximum_int(19, 3 * layout->cell);
     /* Reserve space for all 15 signed cells in degree zero. The preview
      * stops in the target band and never covers the accumulated diagram. */
     layout->target_top = layout->source_top + 6 * layout->cell;
     layout->target_bottom = layout->stack_bottom - 16 * layout->cell;
-    layout->reset_left = width - 6 * layout->cell;
-    layout->reset_top = height - layout->cell;
+    layout->reset_left = width ÷ 2;
+    layout->reset_top = height - maximum_int(7, layout->cell);
     return 1;
 }
 
@@ -32,14 +32,21 @@ void mock_theta_cancel(struct mock_theta_game *game) {
     game->active_pointer = -1;
     game->drag_start_y = 0;
     game->preview_offset_y = 0;
-    game->reset_armed = 0;
+    game->button_armed = 0;
+    game->can_release = 0;
 }
 
 void mock_theta_reset(struct mock_theta_game *game) {
     if (game != 0) {
         game->added_count = 0;
+        game->merged_view = 0;
         mock_theta_cancel(game);
     }
+}
+
+static int release_hit(const struct mock_theta_layout *layout, int x, int y) {
+    return x >= layout->board_left && x < layout->board_left + 10 * layout->cell &&
+           y >= layout->target_top && y < layout->target_bottom;
 }
 
 static int reset_hit(const struct mock_theta_layout *layout,
@@ -68,7 +75,13 @@ int mock_theta_pointer(struct mock_theta_game *game,
         }
         if (reset_hit(&layout, width, height, x, y)) {
             game->active_pointer = pointer;
-            game->reset_armed = 1;
+            game->button_armed = 1;
+            return 1;
+        }
+        if (game->added_count && y >= layout.reset_top && y < height &&
+            x >= 0 && x < layout.reset_left) {
+            game->active_pointer = pointer;
+            game->button_armed = 2;
             return 1;
         }
         if (factor == 0 || x < layout.board_left ||
@@ -85,7 +98,8 @@ int mock_theta_pointer(struct mock_theta_game *game,
         return 0;
     }
     if (phase == MOCK_THETA_POINTER_MOVE) {
-        if (!game->reset_armed) {
+        if (!game->button_armed) {
+            game->can_release = release_hit(&layout, x, y);
             int maximum_offset = layout.target_bottom -
                 (layout.source_top + factor * layout.cell);
             game->preview_offset_y = maximum_int(0, minimum_int(
@@ -94,17 +108,19 @@ int mock_theta_pointer(struct mock_theta_game *game,
         return 1;
     }
     if (phase == MOCK_THETA_POINTER_UP) {
-        int reset = game->reset_armed &&
+        int reset = game->button_armed == 1 &&
             reset_hit(&layout, width, height, x, y);
-        int add = !game->reset_armed && factor != 0 &&
-            x >= layout.board_left &&
-            x < layout.board_left + 10 * layout.cell &&
-            y >= layout.target_top && y < layout.target_bottom;
+        int toggle = game->button_armed == 2 && y >= layout.reset_top &&
+            y < height && x >= 0 && x < layout.reset_left;
+        int add = !game->button_armed && factor != 0 && release_hit(&layout, x, y);
         /* Clear capture before changing arithmetic: repeated UP is inert. */
         mock_theta_cancel(game);
         if (reset) {
             mock_theta_reset(game);
+        } else if (toggle) {
+            game->merged_view = !game->merged_view;
         } else if (add) {
+            game->merged_view = 0;
             game->added_count += 1;
         }
         return 1;
@@ -125,8 +141,8 @@ static unsigned int factor_color(int factor) {
         case 5: return rgba(48u, 157u, 225u);
         case 4: return rgba(246u, 170u, 48u);
         case 3: return rgba(84u, 188u, 110u);
-        case 2: return rgba(225u, 79u, 73u);
-        case 1: return rgba(157u, 102u, 205u);
+        case 2: return rgba(143u, 72u, 182u);
+        case 1: return rgba(0u, 0u, 0u);
         default: return rgba(185u, 190u, 199u);
     }
 }
@@ -364,7 +380,7 @@ static void draw_sign(
     int thickness = maximum_int(1, cell ÷ 8);
     int middle_x = left + cell ÷ 2;
     int middle_y = top + cell ÷ 2;
-    int arm = maximum_int(2, cell ÷ 4);
+    int arm = maximum_int(1, cell ÷ 4);
     unsigned int ink = rgba(246u, 247u, 249u);
 
     fill_rect(
@@ -408,6 +424,7 @@ static void draw_cell(
     unsigned int edge = rgba(18u, 22u, 29u);
     unsigned int color = factor_color(factor);
 
+    int inset = cell >= 9 ? 2 : 1;
     fill_rect(
         pixels,
         width,
@@ -425,10 +442,10 @@ static void draw_cell(
         width,
         height,
         stride,
-        left + 2,
-        top + 2,
-        left + cell - 2,
-        top + cell - 2,
+        left + inset,
+        top + inset,
+        left + cell - inset,
+        top + cell - inset,
         color
     );
 
@@ -437,9 +454,9 @@ static void draw_cell(
         width,
         height,
         stride,
-        left + 2,
-        top + 2,
-        cell - 4,
+        left + inset,
+        top + inset,
+        cell - 2 * inset,
         sign
     );
 }
@@ -458,7 +475,7 @@ static void draw_shape(
     int signs[MOCK_THETA_MAX_SHAPE_CELLS];
     int origins[MOCK_THETA_MAX_SHAPE_CELLS];
     int branches[MOCK_THETA_MAX_SHAPE_CELLS];
-    int levels[MOCK_THETA_MAX_DEGREE + 1];
+
 
     int count = mock_theta_shape_cells(
         factor,
@@ -469,27 +486,10 @@ static void draw_shape(
         branches
     );
 
-    for (int degree = 0;
-         degree <= MOCK_THETA_MAX_DEGREE;
-         ++degree) {
-        levels[degree] = 0;
-    }
-
     for (int index = 0; index < count; ++index) {
-        int degree = degrees[index];
-        int level = levels[degree]++;
-
-        draw_cell(
-            pixels,
-            width,
-            height,
-            stride,
-            left + degree * cell,
-            top + level * cell,
-            cell,
-            factor,
-            signs[index]
-        );
+        draw_cell(pixels, width, height, stride,
+                  left + degrees[index] * cell, top + origins[index] * cell,
+                  cell, factor, signs[index]);
     }
 }
 
@@ -499,6 +499,7 @@ static void draw_added_stack(
     int height,
     int stride,
     int added_count,
+    int merged,
     int left,
     int bottom,
     int cell
@@ -517,6 +518,11 @@ static void draw_added_stack(
 
     for (int added = 0; added < added_count; ++added) {
         int factor = mock_theta_blog_factor(added);
+        if (!merged) {
+            bottom -= factor * cell;
+            draw_shape(pixels, width, height, stride, factor, left, bottom, cell);
+            continue;
+        }
 
         int count = mock_theta_shape_cells(
             factor,
@@ -556,7 +562,7 @@ static void draw_arrow_down(
     int bottom
 ) {
     int thickness = maximum_int(2, width ÷ 160);
-    int head = maximum_int(8, width ÷ 28);
+    int head = maximum_int(2, minimum_int(width ÷ 48, (bottom-top) ÷ 3));
     unsigned int color = rgba(220u, 72u, 67u);
 
     if (bottom <= top + head) {
@@ -741,13 +747,13 @@ static void draw_text(unsigned int *pixels, int width, int height, int stride,
     }
 }
 
-void mock_theta_render_rgba(
+static void render(
     unsigned int *pixels,
     int width,
     int height,
     int stride,
     int added_count,
-    int preview_offset_y
+    int preview_offset_y, int merged, int can_release
 ) {
     int coefficients[MOCK_THETA_MAX_DEGREE + 1];
     int cell;
@@ -801,21 +807,26 @@ void mock_theta_render_rgba(
 
     {
         int scale = maximum_int(1, cell ÷ 8);
-        draw_text(pixels, width, height, stride, cell ÷ 2, cell ÷ 3,
+        int title_y = maximum_int(0, (cell - 5 * scale) ÷ 2);
+        draw_text(pixels, width, height, stride, cell ÷ 2, title_y,
                   scale, "COEFFICIENT ADDITION", coefficient_color);
-        draw_text(pixels, width, height, stride, cell ÷ 2, cell,
+        draw_text(pixels, width, height, stride, cell ÷ 2, maximum_int(6, cell) + title_y,
                   scale, source_factor ? "DRAG NEXT PANEL" : "FIVE PANELS ADDED",
                   coefficient_color);
         draw_integer_centered(pixels, width, height, stride,
-                              width - cell, cell, scale, added_count,
-                              coefficient_color);
-        draw_text(pixels, width, height, stride, cell ÷ 2, height - cell ÷ 2,
-                  maximum_int(1, cell ÷ 12), "ADDITION ONLY", coefficient_color);
+                              width - cell, maximum_int(6, cell) + title_y,
+                              scale, added_count, coefficient_color);
+        int button_y = layout.reset_top + (height - layout.reset_top - 5 * scale) ÷ 2;
+        if (added_count) {
+            fill_rect(pixels, width, height, stride, 0, layout.reset_top,
+                      layout.reset_left - 1, height, rgba(120u, 40u, 36u));
+            draw_text(pixels, width, height, stride, cell ÷ 2, button_y,
+                      scale, merged ? "SHOW ROWS" : "MERGE", coefficient_color);
+        }
         fill_rect(pixels, width, height, stride,
                   layout.reset_left, layout.reset_top, width, height, guide);
         draw_text(pixels, width, height, stride,
-                  layout.reset_left + cell ÷ 2, layout.reset_top + cell ÷ 4,
-                  scale, "RESET", coefficient_color);
+                  layout.reset_left + cell ÷ 2, button_y, scale, "RESET", coefficient_color);
     }
 
     if (source_factor != 0) {
@@ -825,7 +836,7 @@ void mock_theta_render_rgba(
                   rgba(22u, 52u, 40u));
         draw_text(pixels, width, height, stride,
                   board_left + cell ÷ 2, layout.target_top + cell ÷ 3,
-                  maximum_int(1, cell ÷ 8), "RELEASE HERE TO ADD", coefficient_color);
+                  maximum_int(1, cell ÷ 8), cell < 8 ? "DROP" : "RELEASE HERE TO ADD", coefficient_color);
         /* One bounding panel, with no independently movable cell state. */
         fill_rect(pixels, width, height, stride,
                   board_left - 2, source_top - 2,
@@ -852,9 +863,9 @@ void mock_theta_render_rgba(
         /* Guides give every signed square a fixed degree column. */
         fill_rect(pixels, width, height, stride, x,
                   stack_bottom - 15 * cell, x + 1, stack_bottom, guide);
-        if (source_factor != 0) {
+        if (source_factor != 0 && cell >= 9) {
             draw_integer_centered(pixels, width, height, stride,
-                                  x + cell ÷ 2, layout.source_top - cell ÷ 2,
+                                  x + cell ÷ 2, layout.source_top - cell + 1,
                                   maximum_int(1, cell ÷ 12), degree, degree_color);
         }
     }
@@ -865,6 +876,7 @@ void mock_theta_render_rgba(
         height,
         stride,
         added_count,
+        merged,
         board_left,
         stack_bottom,
         cell
@@ -898,44 +910,55 @@ void mock_theta_render_rgba(
         }
     }
 
-    mock_theta_blog_coefficients(
-        added_count,
-        coefficients,
-        MOCK_THETA_MAX_DEGREE + 1
-    );
-
-    {
-        int scale = maximum_int(1, cell ÷ 8);
-
-        int y =
-            stack_bottom +
-            maximum_int(12, cell ÷ 3);
-
-        for (int degree = 0;
-             degree <= MOCK_THETA_MAX_DEGREE;
-             ++degree) {
-            draw_integer_centered(
-                pixels,
-                width,
-                height,
-                stride,
-                board_left +
-                    degree * cell +
-                    cell ÷ 2,
-                y,
-                scale,
-                coefficients[degree],
-                coefficient_color
-            );
-            draw_integer_centered(pixels, width, height, stride,
-                                  board_left + degree * cell + cell ÷ 2,
-                                  stack_bottom + cell,
-                                  maximum_int(1, cell ÷ 12), degree, degree_color);
-        }
-        draw_text(pixels, width, height, stride, 2,
-                  stack_bottom + maximum_int(12, cell ÷ 3),
-                  maximum_int(1, cell ÷ 12), "COEFF", coefficient_color);
-        draw_text(pixels, width, height, stride, 2, stack_bottom + cell,
-                  maximum_int(1, cell ÷ 12), "DEGREE", coefficient_color);
+    if (!source_factor) {
+        int first = layout.source_top;
+        int last = stack_bottom - 16 * cell;
+        for (int d = 0; d < 10; ++d)
+            draw_arrow_down(pixels,width,height,stride,
+                            board_left+d*cell+cell÷2,first,last);
+        draw_text(pixels,width,height,stride,board_left,first-maximum_int(6,cell),
+                  maximum_int(1,cell÷8),merged ? "BY DEGREE" : "INTACT PANELS",
+                  coefficient_color);
     }
+    /* The drag preview can cover the target. Keep both edges visible. */
+    if (source_factor) {
+        unsigned int cue = can_release ? rgba(110u, 250u, 151u) : rgba(57u, 110u, 74u);
+        int end = board_left + 10 * cell;
+        int rail = maximum_int(2, cell ÷ 5);
+        fill_rect(pixels,width,height,stride,board_left-rail,layout.target_top,
+                  board_left,layout.target_bottom,cue);
+        fill_rect(pixels,width,height,stride,end,layout.target_top,
+                  end+rail,layout.target_bottom,cue);
+    }
+    mock_theta_blog_coefficients(added_count, coefficients, 10);
+    /* Reserve a seven-pixel signed pair even on the smallest viewport.
+     * The two rows have their own left margin, outside the numeric grid. */
+    int pitch = maximum_int(8, cell);
+    int start = (width - 10 * pitch) ÷ 2;
+    int scale = maximum_int(1, cell ÷ 8);
+    int label = maximum_int(1, cell ÷ 12);
+    int y = stack_bottom + 1;
+    int degree_y = y + maximum_int(6, cell);
+    for (int degree = 0; degree <= MOCK_THETA_MAX_DEGREE; ++degree) {
+        int center = start + degree * pitch + pitch ÷ 2;
+        draw_integer_centered(pixels, width, height, stride, center, y, scale,
+                              coefficients[degree], coefficient_color);
+        draw_integer_centered(pixels, width, height, stride, center, degree_y,
+                              label, degree, degree_color);
+    }
+    draw_text(pixels, width, height, stride, 0, y, label,
+              start > 20 * label ? "COEFF" : "C", coefficient_color);
+    draw_text(pixels, width, height, stride, 0, degree_y, label,
+              start > 24 * label ? "DEGREE" : "Q", degree_color);
+}
+
+void mock_theta_render_game(unsigned int *pixels, int width, int height, int stride,
+                            const struct mock_theta_game *game) {
+    if (game) render(pixels, width, height, stride, game->added_count,
+                     game->preview_offset_y, game->merged_view, game->can_release);
+}
+
+void mock_theta_render_rgba(unsigned int *pixels, int width, int height, int stride,
+                            int added_count, int preview_offset_y) {
+    render(pixels, width, height, stride, added_count, preview_offset_y, 0, 0);
 }

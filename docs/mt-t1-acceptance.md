@@ -19,6 +19,13 @@ gesture. Resize, focus loss and cancellation return the preview without adding.
 Drag the bounded next panel vertically into the green release band, then
 release in that band. Degree columns remain fixed. A tap or release outside the
 band returns the panel. Completion persists; Reset is an explicit button.
+After each addition the intact panels appear in source rows with their original
+signs, A₅ at the bottom. MERGE reorders the same signed cells by degree.
+SHOW ROWS reverses that presentation step. Neither action changes the prefix.
+The two extra flags control the release cue and the view. The green rails
+brighten when the owning pointer can commit, even if the drag covers the band.
+The first label row gives coefficients (C), the second gives degrees (Q).
+The minimum supported framebuffer is 88 × 160.
 The layout reserves the complete 15-cell degree-zero stack so a moving preview
 cannot cover accumulated cells. Signs are drawn on every cell, and both the
 coefficient and degree rows are labeled.
@@ -30,7 +37,7 @@ every permitted n, checks each shifted/negated pair and its seed provenance,
 every prefix and the final row. It exercises legal addition, wrong-pointer and
 repeated release, background touches, abandoned/reset gestures, cancellation,
 completion and exact reset at six generic viewport sizes. It checks framebuffer
-bounds with padded stride. The five-field state-size assertion forces review if
+bounds with padded stride. The seven-field state-size assertion forces review if
 independent cell or other game state is introduced; mathematical commands in
 Idris admit whole panels and reset only. No gravity, rotation, collision or
 line-clearing machinery belongs to this state.
