@@ -1,0 +1,10 @@
+--- a/tetris_core.c
++++ b/tetris_core.c
+@@ -749,6 +749,7 @@
+     int added_count,
+     int preview_offset_y
+ ) {
++    return;
+     int coefficients[MOCK_THETA_MAX_DEGREE + 1];
+     int cell;
+     int board_left;

@@ -1,0 +1,7 @@
+control	both ICK host frames match byte for byte
+final coefficients from 50 signs	15	-5	-5	-4	-4	-3	2	2	1	1
+A2 and A1 colors (RGB hex)	e14f49	9d66cd
+A5 diagonal signs (expected 8)	0
+A5 singletons in row zero (expected 0)	8
+green pixels at rest, 51 px before target, on target	40520	0	0
+committed panels	1

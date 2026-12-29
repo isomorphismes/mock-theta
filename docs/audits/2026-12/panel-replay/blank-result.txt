@@ -1,0 +1,8 @@
+PASS formula, provenance, order, every prefix, exact final row
+PASS whole-panel gestures/reset at 96x160
+PASS whole-panel gestures/reset at 320x640
+PASS whole-panel gestures/reset at 576x1152
+PASS whole-panel gestures/reset at 720x1600
+PASS whole-panel gestures/reset at 540x960
+PASS whole-panel gestures/reset at 800x480
+PASS framebuffer bounds and padded stride
