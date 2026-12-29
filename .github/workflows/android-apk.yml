@@ -36,6 +36,17 @@ jobs:
           path: build/host/*.ppm
           if-no-files-found: error
 
+      # Preserve executable modes and the qualified host runtime for the
+      # verifier's own ICK sources. Do not rebuild or use the ARM compiler.
+      - name: Archive the qualified native ICK stage for this run
+        run: tar -C "${{ runner.temp }}" -czf "${{ runner.temp }}/mock-theta-policy-ick.tar.gz" ick-host-stage
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mock-theta-policy-ick
+          path: ${{ runner.temp }}/mock-theta-policy-ick.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
   apk:
     needs: host
     runs-on: ubuntu-24.04
@@ -152,7 +163,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: isomorphisms/ai-ci
-          ref: 8bf8be153f792c4def251287ed85543d1fe24f07
+          ref: ce989aaf52d4ed79f0e86c9618c2a06c71240548
           path: .signing-policy
           fetch-depth: 0
 
@@ -202,8 +213,21 @@ jobs:
       - name: Retain requested paired policy without claiming paired execution
         run: cp .catfood/android/application-targets.tsv build/android/application-targets.tsv
 
+      - name: Restore native ICK from the successful host job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mock-theta-policy-ick
+          path: ${{ runner.temp }}
+      - run: tar -C "${{ runner.temp }}" -xzf "${{ runner.temp }}/mock-theta-policy-ick.tar.gz"
+      - run: mkdir "${{ runner.temp }}/mock-theta-tools"
+      - name: Bind the policy's cc interface to the tested native compiler
+        run: >-
+          "${{ runner.temp }}/ick-host-stage/bin/gcc" -fno-link-libatomic
+          -std=c17 -O2 -Wall -Wextra -Werror ci/host-cc.c
+          -o "${{ runner.temp }}/mock-theta-tools/cc"
       - name: Mandatory Flexible Pipes Android producer preflight
         env:
+          MOCK_THETA_HOST_ICK: ${{ runner.temp }}/ick-host-stage/bin/gcc
           AICI_CHECKOUT: ${{ github.workspace }}/.signing-policy
           ANDROID_NDK_CHECKOUT: ${{ github.workspace }}/.android-ndk
           ANDROID_APP_ROOT: ${{ github.workspace }}
@@ -213,7 +237,15 @@ jobs:
           ANDROID_SIGNING_LANE: test
           ANDROID_REQUIRE_NO_DEX: "true"
           ANDROID_PRODUCER_RECEIPT_OUTPUT: ${{ github.workspace }}/build/android/mock-theta-icky-armeabi-v7a.producer.tsv
-        run: bash .flexible-pipes/scripts/run-android-apk-preflight
+        run: env PATH="${{ runner.temp }}/mock-theta-tools:$PATH" bash .flexible-pipes/scripts/run-android-apk-preflight
+      - name: Preserve the producer's rejection details
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mock-theta-preflight-diagnostics
+          path: .flexible-pipes/.flexible-pipes/runs/**/stderr.bin
+          include-hidden-files: true
+          if-no-files-found: warn
 
       - name: Record evidence
         shell: bash
