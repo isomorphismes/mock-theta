@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   ICK_COMMIT: c61e448251744a2f40ad743ebef1a027bdcd2f9d
@@ -156,7 +157,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: isomorphisms/android-NDK
-          ref: 7c61ee43e75f7c2dab9288edb0e10055898b36e6
+          ref: 42f04d7654d54309ec3f8787bfd2bc40730399d7
           path: .android-ndk
 
       - name: Check out central signing registry
@@ -179,9 +180,19 @@ jobs:
           [[ $count -eq 1 ]]
           printf 'ANDROID_EXPECTED_CERT_SHA256=%s\n' "$signer"             >> "$GITHUB_ENV"
 
+      - name: Verify presentation inputs and build the pinned Grease entrypoint
+        id: vendor
+        uses: isomorphisms/ai-ci/.github/actions/charcoal-vendor@4af22ecd368f3af81594a49f8231b4ba0822e018
+        with:
+          header: ${{ github.workspace }}/icky/charcoal.h
+          resources: ${{ github.workspace }}/android/res
+
       - name: Package signed APK
         env:
           ANDROID_PACKAGE_ID: org.functorialgames.mocktheta
+          ASAN_OPTIONS: detect_leaks=0
+          ANDROID_GREASE: ${{ steps.vendor.outputs.grease }}
+          ANDROID_RES_DIR: ${{ github.workspace }}/android/res
           ANDROID_VERSION_CODE: "2"
           ANDROID_VERSION_NAME: "0.2.0"
           ANDROID_MIN_SDK: "21"

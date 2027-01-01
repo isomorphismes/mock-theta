@@ -240,7 +240,7 @@ static int check_frame(const struct mock_theta_game *game, int width, int height
                 for (int x = 0; x < c; ++x) {
                     unsigned int pixel = pixels[(top + y) * width + left + x];
                     if (!entry) {
-                        CHECK(pixel == (x ? 0xff0e0a08u : 0xff4a3f39u));
+                        CHECK(pixel == (x ? 0xff212121u : 0xff454545u));
                     } else if (x < inset || x >= c - inset ||
                                y < inset || y >= c - inset) {
                         CHECK(pixel == 0xff1d1612u);
@@ -276,7 +276,7 @@ static int check_frame(const struct mock_theta_game *game, int width, int height
                 int digit=pair && k==0?(value<0?10:1):abs(value)%10;
                 for(int r=0;r<5;r++) for(int j=0;j<3;j++) {
                     int at=(line+r*scale)*width+first+(4*k+j)*scale;
-                    unsigned int ink=which?0xffbaa99bu:0xfff2ebe7u;
+                    unsigned int ink=which?0xffb4b4b4u:0xfff4f4f4u;
                     CHECK((pixels[at]==ink)==((glyphs[digit][r]&(4>>j))!=0));
                 }
             }
@@ -332,6 +332,23 @@ static int stages(int width, int height) {
     CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_DOWN, 9, width-1, height-1));
     CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, width-1, height-1));
     CHECK(check_frame(&game, width, height, pixels, 0, 0) == 0);
+    /* There is only Reset. Rebuild the prefix after cancelling a drag.
+     * At degree 5 the second panel contributes +1 on top of -5. */
+    for (int prefix = 1; prefix <= 2; ++prefix) {
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,x,target));
+        CHECK(check_frame(&game,width,height,pixels,prefix,0) == 0);
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_MOVE,9,x,target));
+        mock_theta_cancel(&game);
+        CHECK(check_frame(&game,width,height,pixels,prefix,0) == 0);
+    }
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,width-1,height-1));
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,width-1,height-1));
+    CHECK(check_frame(&game,width,height,pixels,0,0) == 0);
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,x,target));
+    CHECK(check_frame(&game,width,height,pixels,1,0) == 0);
     printf("PASS all signed stacks, consolidated columns and reset at %dx%d\n", width, height);
     free(pixels);
     return 0;
