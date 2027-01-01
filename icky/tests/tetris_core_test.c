@@ -186,6 +186,105 @@ static int gestures(int width, int height) {
     return 0;
 }
 
+/* Compute signed source cells from B_f = f - q - ... - q^(f-1).
+ * A_f = B_f - q^f B_f. For each source row, place its unshifted and
+ * shifted pair first. Accumulate the coefficients independently of layout.
+ * Board rows are indexed from the bottom, in both views. */
+static int check_frame(const struct mock_theta_game *game, int width, int height,
+                       unsigned int *pixels, int added, int merged) {
+    struct mock_theta_layout layout;
+    CHECK(mock_theta_layout(width, height, &layout));
+    CHECK(game->added_count == added && game->merged_view == merged);
+    memset(pixels, 0x7e, (size_t)width * height * sizeof(*pixels));
+    mock_theta_render_game(pixels, width, height, width, game);
+
+    const unsigned int colors[] = {
+        0u, 0xff000000u, 0xffb6488fu, 0xff6ebc54u, 0xff30aaf6u, 0xffe19d30u
+    };
+    int board[15][10] = {{0}};
+    int levels[10] = {0};
+    int values[10] = {0};
+    int panel_top = 0;
+    int cells = 0;
+    for (int factor = 5; factor > 5 - added; --factor) {
+        panel_top += factor;
+        for (int row = 0; row < factor; ++row) {
+            int columns[] = {0, factor, row, factor + row};
+            const int signs[] = {1, -1, -1, 1};
+            for (int k = 0; k < (row ? 4 : 2); ++k) {
+                int degree = columns[k];
+                int level = merged ? levels[degree]++ : panel_top - row - 1;
+                CHECK(level >= 0 && level < 15 && board[level][degree] == 0);
+                board[level][degree] = signs[k] * factor;
+                values[degree] += signs[k];
+                ++cells;
+            }
+        }
+    }
+    const int cell_counts[] = {0, 18, 32, 42, 48, 50};
+    const int degree_five[] = {0, -5, -4, -3, -3, -3};
+    CHECK(cells == cell_counts[added] && values[5] == degree_five[added]);
+
+    int c = layout.cell;
+    int inset = c >= 9 ? 2 : 1;
+    int interior = c - 2 * inset;
+    int radius = interior < 4 ? 1 : interior ÷ 4;
+    int stroke = interior < 8 ? 1 : interior ÷ 8;
+    int low = -(stroke ÷ 2), high = low + stroke;
+    for (int level = 0; level < 15; ++level) {
+        int top = layout.stack_bottom - (level + 1) * c;
+        for (int degree = 0; degree < 10; ++degree) {
+            int left = layout.board_left + degree * c;
+            int entry = board[level][degree];
+            for (int y = 0; y < c; ++y) {
+                for (int x = 0; x < c; ++x) {
+                    unsigned int pixel = pixels[(top + y) * width + left + x];
+                    if (!entry) {
+                        CHECK(pixel == (x ? 0xff0e0a08u : 0xff4a3f39u));
+                    } else if (x < inset || x >= c - inset ||
+                               y < inset || y >= c - inset) {
+                        CHECK(pixel == 0xff1d1612u);
+                    } else {
+                        int dx = x - c ÷ 2, dy = y - c ÷ 2;
+                        int horizontal = abs(dx) <= radius && dy >= low && dy < high;
+                        int vertical = abs(dy) <= radius && dx >= low && dx < high;
+                        int ink = horizontal || (entry > 0 && vertical);
+                        CHECK(pixel == (ink ? 0xfff9f7f6u : colors[abs(entry)]));
+                    }
+                }
+            }
+        }
+    }
+
+    /* Independently read the entire coefficient row, including
+     * spaces in the minus sign and the first and last scanlines. */
+    const int glyphs[11][5]={{7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},
+        {7,1,7,1,7},{5,5,7,1,1},{7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},
+        {7,5,7,5,7},{7,5,7,1,7},{0,0,7,0,0}};
+    int pitch=c<8?8:c;
+    for(int which=0;which<2;which++) {
+        int scale=c÷(which?12:8);
+        if(!scale) scale=1;
+        int line=layout.stack_bottom+1+(which?(c<6?6:c):0);
+        CHECK(line+5*scale<=layout.reset_top);
+        for(int d=0;d<10;d++) {
+            int value=which?d:values[d];
+            int pair=value<0 || value>=10;
+            int center=(width-10*pitch)÷2+d*pitch+pitch÷2;
+            int first=center-((pair?7:3)*scale)÷2;
+            for(int k=0;k<=pair;k++) {
+                int digit=pair && k==0?(value<0?10:1):abs(value)%10;
+                for(int r=0;r<5;r++) for(int j=0;j<3;j++) {
+                    int at=(line+r*scale)*width+first+(4*k+j)*scale;
+                    unsigned int ink=which?0xffbaa99bu:0xfff2ebe7u;
+                    CHECK((pixels[at]==ink)==((glyphs[digit][r]&(4>>j))!=0));
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 static int stages(int width, int height) {
     struct mock_theta_game game;
     struct mock_theta_layout layout;
@@ -210,66 +309,30 @@ static int stages(int width, int height) {
         CHECK(game.added_count==edges[i][2] && !game.can_release);
     }
     mock_theta_reset(&game);
-    game.added_count=5;
-    const unsigned int colors[]={0u,0xff000000u,0xffb6488fu,0xff6ebc54u,0xff30aaf6u,0xffe19d30u};
-    for(int stage=0;stage<2;stage++) {
-        CHECK(game.added_count==5 && game.merged_view==stage);
-        mock_theta_render_game(pixels,width,height,width,&game);
-        int levels[10]={0};
-        int panel_top=layout.stack_bottom;
-        int observed=0;
-        for(int f=5;f>=1;f--) {
-            panel_top-=f*c;
-            for(int row=0;row<f;row++) {
-                int columns[]={0,f,row,f+row};
-                for(int k=0;k<(row?4:2);k++) {
-                    int degree=columns[k];
-                    int left=x+degree*c;
-                    int cell_y=stage?layout.stack_bottom-(++levels[degree])*c:panel_top+row*c;
-                    int inset=c>=9?2:1;
-                    int center=(cell_y+c÷2)*width+left+c÷2;
-                    CHECK(pixels[(cell_y+inset)*width+left+inset]==colors[f]);
-                    CHECK(pixels[center]==0xfff9f7f6u);
-                    int arm=(c-2*inset)÷4;
-                    int vertical=center-(arm?arm:1)*width;
-                    CHECK((pixels[vertical]==0xfff9f7f6u)==(k==0 || k==3));
-                    ++observed;
-                }
-            }
+    CHECK(check_frame(&game, width, height, pixels, 0, 0) == 0);
+    int target = (top + bottom) ÷ 2;
+    for (int added = 1; added <= 5; ++added) {
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_DOWN, 9, x, y));
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_MOVE, 9,
+                                 width - 1, height - 1));
+        CHECK(check_frame(&game, width, height, pixels, added - 1, 0) == 0);
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_MOVE, 9, x, target));
+        CHECK(check_frame(&game, width, height, pixels, added - 1, 0) == 0);
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, x, target));
+        CHECK(check_frame(&game, width, height, pixels, added, 0) == 0);
+        CHECK(!mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, x, target));
+        CHECK(check_frame(&game, width, height, pixels, added, 0) == 0);
+        for (int toggle = 0; toggle < 2; ++toggle) {
+            CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_DOWN, 9, 1, height-1));
+            CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, 1, height-1));
+            CHECK(!mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, 1, height-1));
+            CHECK(check_frame(&game, width, height, pixels, added, 1 - toggle) == 0);
         }
-        CHECK(observed==50);
-        /* Independently read the entire final coefficient row, including
-         * spaces in the minus sign and the first and last scanlines. */
-        const int glyphs[11][5]={{7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},
-            {7,1,7,1,7},{5,5,7,1,1},{7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},
-            {7,5,7,5,7},{7,5,7,1,7},{0,0,7,0,0}};
-        const int values[]={15,-5,-5,-4,-4,-3,2,2,1,1};
-        int pitch=c<8?8:c;
-        for(int which=0;which<2;which++) {
-            int scale=c÷(which?12:8);
-            if(!scale) scale=1;
-            int line=layout.stack_bottom+1+(which?(c<6?6:c):0);
-            CHECK(line+5*scale<=layout.reset_top);
-            for(int d=0;d<10;d++) {
-                int value=which?d:values[d];
-                int pair=value<0 || value>=10;
-                int center=(width-10*pitch)÷2+d*pitch+pitch÷2;
-                int first=center-((pair?7:3)*scale)÷2;
-                for(int k=0;k<=pair;k++) {
-                    int digit=pair && k==0?(value<0?10:1):abs(value)%10;
-                    for(int r=0;r<5;r++) for(int j=0;j<3;j++) {
-                        int at=(line+r*scale)*width+first+(4*k+j)*scale;
-                        unsigned int ink=which?0xffbaa99bu:0xfff2ebe7u;
-                        CHECK((pixels[at]==ink)==((glyphs[digit][r]&(4>>j))!=0));
-                    }
-                }
-            }
-        }
-        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,1,height-1));
-        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,1,height-1));
-        CHECK(!mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,1,height-1));
     }
-    CHECK(game.added_count==5 && !game.merged_view);
+    CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_DOWN, 9, width-1, height-1));
+    CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, width-1, height-1));
+    CHECK(check_frame(&game, width, height, pixels, 0, 0) == 0);
+    printf("PASS all signed stacks, consolidated columns and reset at %dx%d\n", width, height);
     free(pixels);
     return 0;
 }
