@@ -47,13 +47,12 @@ static void draw_frame(struct app_state *state) {
     state->width = buffer.width;
     state->height = buffer.height;
 
-    mock_theta_render_rgba(
+    mock_theta_render_game(
         (unsigned int *)buffer.bits,
         buffer.width,
         buffer.height,
         buffer.stride,
-        state->game.added_count,
-        state->game.preview_offset_y
+        &state->game
     );
 
     ANativeWindow_unlockAndPost(

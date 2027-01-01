@@ -11,8 +11,8 @@
 } while (0)
 
 /* Adding gravity, rotation, cells, collisions or line state requires changing
- * this contract. All five fields describe one whole-panel gesture/prefix. */
-_Static_assert(sizeof(struct mock_theta_game) == 5 * sizeof(int),
+ * this contract. Two presentation flags add no independently movable cells. */
+_Static_assert(sizeof(struct mock_theta_game) == 7 * sizeof(int),
                "whole-panel state contract changed");
 
 static int expect_row(const int *actual, const int *expected, int count) {
@@ -75,6 +75,8 @@ static int arithmetic(void) {
         CHECK(mock_theta_blog_factor(added) == (added < 5 ? 5 - added : 0));
         mock_theta_blog_coefficients(added, actual, 10);
         CHECK(expect_row(actual, expected_prefix, 10));
+        const int degree_five[] = {0,-5,-4,-3,-3,-3};
+        CHECK(actual[5] == degree_five[added]);
         if (added < 5) {
             int factor = 5 - added;
             expected_prefix[0] += factor;
@@ -184,6 +186,174 @@ static int gestures(int width, int height) {
     return 0;
 }
 
+/* Compute signed source cells from B_f = f - q - ... - q^(f-1).
+ * A_f = B_f - q^f B_f. For each source row, place its unshifted and
+ * shifted pair first. Accumulate the coefficients independently of layout.
+ * Board rows are indexed from the bottom, in both views. */
+static int check_frame(const struct mock_theta_game *game, int width, int height,
+                       unsigned int *pixels, int added, int merged) {
+    struct mock_theta_layout layout;
+    CHECK(mock_theta_layout(width, height, &layout));
+    CHECK(game->added_count == added && game->merged_view == merged);
+    memset(pixels, 0x7e, (size_t)width * height * sizeof(*pixels));
+    mock_theta_render_game(pixels, width, height, width, game);
+
+    const unsigned int colors[] = {
+        0u, 0xff000000u, 0xffb6488fu, 0xff6ebc54u, 0xff30aaf6u, 0xffe19d30u
+    };
+    int board[15][10] = {{0}};
+    int levels[10] = {0};
+    int values[10] = {0};
+    int panel_top = 0;
+    int cells = 0;
+    for (int factor = 5; factor > 5 - added; --factor) {
+        panel_top += factor;
+        for (int row = 0; row < factor; ++row) {
+            int columns[] = {0, factor, row, factor + row};
+            const int signs[] = {1, -1, -1, 1};
+            for (int k = 0; k < (row ? 4 : 2); ++k) {
+                int degree = columns[k];
+                int level = merged ? levels[degree]++ : panel_top - row - 1;
+                CHECK(level >= 0 && level < 15 && board[level][degree] == 0);
+                board[level][degree] = signs[k] * factor;
+                values[degree] += signs[k];
+                ++cells;
+            }
+        }
+    }
+    const int cell_counts[] = {0, 18, 32, 42, 48, 50};
+    const int degree_five[] = {0, -5, -4, -3, -3, -3};
+    CHECK(cells == cell_counts[added] && values[5] == degree_five[added]);
+
+    int c = layout.cell;
+    int inset = c >= 9 ? 2 : 1;
+    int interior = c - 2 * inset;
+    int radius = interior < 4 ? 1 : interior ÷ 4;
+    int stroke = interior < 8 ? 1 : interior ÷ 8;
+    int low = -(stroke ÷ 2), high = low + stroke;
+    for (int level = 0; level < 15; ++level) {
+        int top = layout.stack_bottom - (level + 1) * c;
+        for (int degree = 0; degree < 10; ++degree) {
+            int left = layout.board_left + degree * c;
+            int entry = board[level][degree];
+            for (int y = 0; y < c; ++y) {
+                for (int x = 0; x < c; ++x) {
+                    unsigned int pixel = pixels[(top + y) * width + left + x];
+                    if (!entry) {
+                        CHECK(pixel == (x ? 0xff212121u : 0xff454545u));
+                    } else if (x < inset || x >= c - inset ||
+                               y < inset || y >= c - inset) {
+                        CHECK(pixel == 0xff1d1612u);
+                    } else {
+                        int dx = x - c ÷ 2, dy = y - c ÷ 2;
+                        int horizontal = abs(dx) <= radius && dy >= low && dy < high;
+                        int vertical = abs(dy) <= radius && dx >= low && dx < high;
+                        int ink = horizontal || (entry > 0 && vertical);
+                        CHECK(pixel == (ink ? 0xfff9f7f6u : colors[abs(entry)]));
+                    }
+                }
+            }
+        }
+    }
+
+    /* Independently read the entire coefficient row, including
+     * spaces in the minus sign and the first and last scanlines. */
+    const int glyphs[11][5]={{7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},
+        {7,1,7,1,7},{5,5,7,1,1},{7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},
+        {7,5,7,5,7},{7,5,7,1,7},{0,0,7,0,0}};
+    int pitch=c<8?8:c;
+    for(int which=0;which<2;which++) {
+        int scale=c÷(which?12:8);
+        if(!scale) scale=1;
+        int line=layout.stack_bottom+1+(which?(c<6?6:c):0);
+        CHECK(line+5*scale<=layout.reset_top);
+        for(int d=0;d<10;d++) {
+            int value=which?d:values[d];
+            int pair=value<0 || value>=10;
+            int center=(width-10*pitch)÷2+d*pitch+pitch÷2;
+            int first=center-((pair?7:3)*scale)÷2;
+            for(int k=0;k<=pair;k++) {
+                int digit=pair && k==0?(value<0?10:1):abs(value)%10;
+                for(int r=0;r<5;r++) for(int j=0;j<3;j++) {
+                    int at=(line+r*scale)*width+first+(4*k+j)*scale;
+                    unsigned int ink=which?0xffb4b4b4u:0xfff4f4f4u;
+                    CHECK((pixels[at]==ink)==((glyphs[digit][r]&(4>>j))!=0));
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int stages(int width, int height) {
+    struct mock_theta_game game;
+    struct mock_theta_layout layout;
+    CHECK(mock_theta_layout(width,height,&layout));
+    int c=layout.cell, x=layout.board_left, y=layout.source_top;
+    int top=layout.target_top, bottom=layout.target_bottom, end=x+10*c;
+    unsigned int *pixels=calloc((size_t)width*(size_t)height,sizeof(*pixels));
+    CHECK(pixels);
+    int edges[][3]={{x-1,top,0},{x,top,1},{end-1,top,1},{end,top,0},
+        {x,top-1,0},{x,bottom-1,1},{x,bottom,0}};
+    for(int i=0;i<7;i++) {
+        mock_theta_reset(&game);
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_MOVE,9,
+                                 edges[i][0],edges[i][1]));
+        mock_theta_render_game(pixels,width,height,width,&game);
+        CHECK(game.can_release==edges[i][2]);
+        CHECK((pixels[top*width+x-1]==0xff97fa6eu)==edges[i][2]);
+        CHECK((pixels[(bottom-1)*width+end]==0xff97fa6eu)==edges[i][2]);
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,
+                                 edges[i][0],edges[i][1]));
+        CHECK(game.added_count==edges[i][2] && !game.can_release);
+    }
+    mock_theta_reset(&game);
+    CHECK(check_frame(&game, width, height, pixels, 0, 0) == 0);
+    int target = (top + bottom) ÷ 2;
+    for (int added = 1; added <= 5; ++added) {
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_DOWN, 9, x, y));
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_MOVE, 9,
+                                 width - 1, height - 1));
+        CHECK(check_frame(&game, width, height, pixels, added - 1, 0) == 0);
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_MOVE, 9, x, target));
+        CHECK(check_frame(&game, width, height, pixels, added - 1, 0) == 0);
+        CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, x, target));
+        CHECK(check_frame(&game, width, height, pixels, added, 0) == 0);
+        CHECK(!mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, x, target));
+        CHECK(check_frame(&game, width, height, pixels, added, 0) == 0);
+        for (int toggle = 0; toggle < 2; ++toggle) {
+            CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_DOWN, 9, 1, height-1));
+            CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, 1, height-1));
+            CHECK(!mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, 1, height-1));
+            CHECK(check_frame(&game, width, height, pixels, added, 1 - toggle) == 0);
+        }
+    }
+    CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_DOWN, 9, width-1, height-1));
+    CHECK(mock_theta_pointer(&game, width, height, MOCK_THETA_POINTER_UP, 9, width-1, height-1));
+    CHECK(check_frame(&game, width, height, pixels, 0, 0) == 0);
+    /* There is only Reset. Rebuild the prefix after cancelling a drag.
+     * At degree 5 the second panel contributes +1 on top of -5. */
+    for (int prefix = 1; prefix <= 2; ++prefix) {
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,x,target));
+        CHECK(check_frame(&game,width,height,pixels,prefix,0) == 0);
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+        CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_MOVE,9,x,target));
+        mock_theta_cancel(&game);
+        CHECK(check_frame(&game,width,height,pixels,prefix,0) == 0);
+    }
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,width-1,height-1));
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,width-1,height-1));
+    CHECK(check_frame(&game,width,height,pixels,0,0) == 0);
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_DOWN,9,x,y));
+    CHECK(mock_theta_pointer(&game,width,height,MOCK_THETA_POINTER_UP,9,x,target));
+    CHECK(check_frame(&game,width,height,pixels,1,0) == 0);
+    printf("PASS all signed stacks, consolidated columns and reset at %dx%d\n", width, height);
+    free(pixels);
+    return 0;
+}
+
 static int render_fixture(int width, int height, int added, int offset,
                           const char *output) {
     int stride = width + 7;
@@ -227,6 +397,7 @@ int main(int argc, char **argv) {
     for (unsigned int index = 0; index < sizeof(viewports) ÷ sizeof(viewports[0]); ++index) {
         int width = viewports[index][0], height = viewports[index][1];
         CHECK(gestures(width, height) == 0);
+        CHECK(stages(width, height) == 0);
         for (int added = 0; added <= 5; ++added) {
             CHECK(render_fixture(width, height, added, 0, NULL) == 0);
             CHECK(render_fixture(width, height, added, height, NULL) == 0);
